@@ -211,27 +211,35 @@ ShengPrepareMemoryMap (IN CONST VOID *Fdt)
   INT32 Root, Memory, Res, Length, Mpss;
   CONST VOID *Value;
   BOOLEAN MpssDisabled;
+  UINT32 DdrSize;
+  UINT64 HighEnd;
 
   mPreparedCount = 0;
   if (Fdt == NULL || ((UINTN)Fdt & 3) || FdtCheckHeader (Fdt) != 0) { return; }
   Root = FdtPathOffset (Fdt, "/");
   Memory = FdtPathOffset (Fdt, "/memory");
   Res = FdtPathOffset (Fdt, "/reserved-memory");
-  // These corrections are qualified against the 8 GiB sheng layout only.
+  // These corrections are qualified against the 8/12/16 GiB sheng layouts.
   if (Root < 0 || Memory < 0 || Res < 0 ||
       !ShengTwoCells (Fdt, Root, "#address-cells") || !ShengTwoCells (Fdt, Root, "#size-cells") ||
       !ShengTwoCells (Fdt, Res, "#address-cells") || !ShengTwoCells (Fdt, Res, "#size-cells")) { return; }
   Value = FdtGetProp (Fdt, Memory, "ddr_size", &Length);
-  if (Value == NULL || Length != 4 || Fdt32ToCpu (ReadUnaligned32 (Value)) != 8 ||
-      !ShengEnabled (Fdt, Memory) || !ShengRanges (Fdt, Memory, Free, &FreeCount) ||
+  if (Value == NULL || Length != 4) { return; }
+  DdrSize = Fdt32ToCpu (ReadUnaligned32 (Value));
+  // sheng ships 8, 12 and 16 GiB SKUs. The low bank is always 2 GiB at 0x80000000
+  // and the high bank always starts at 0x880000000; only its extent follows the
+  // DDR size (8 GiB -> 6 GiB -> 0xa00000000, 16 GiB -> 14 GiB -> 0xc00000000).
+  if (DdrSize != 8 && DdrSize != 12 && DdrSize != 16) { return; }
+  HighEnd = 0x880000000ULL + (((UINT64)DdrSize - 2) << 30);
+  if (!ShengEnabled (Fdt, Memory) || !ShengRanges (Fdt, Memory, Free, &FreeCount) ||
       FreeCount == 0 || !ShengInitrd (Fdt, &Inputs[0])) { return; }
   BOOLEAN HasHighBank = FALSE;
   for (UINTN I = 0; I < FreeCount; I++) {
     UINT64 Base = Free[I].Base;
     UINT64 End = Free[I].End;
     if (!((Base >= 0x80000000ULL && End <= 0x100000000ULL) ||
-          (Base >= 0x880000000ULL && End <= 0xa00000000ULL))) { return; }
-    if (Base == 0x8c0000000ULL && End == 0xa00000000ULL) { HasHighBank = TRUE; }
+          (Base >= 0x880000000ULL && End <= HighEnd))) { return; }
+    if (End == HighEnd && Base <= 0x8c0000000ULL) { HasHighBank = TRUE; }
     for (UINTN J = 0; J < I; J++) {
       if (Base < Free[J].End && End > Free[J].Base) { return; }
     }
@@ -263,7 +271,7 @@ ShengPrepareMemoryMap (IN CONST VOID *Fdt)
   Inputs[1] = (SHENG_RAM_RANGE){(UINT64)(UINTN)Fdt, (UINT64)(UINTN)Fdt + Total};
   for (UINTN I = 0; I < ARRAY_SIZE (Inputs); I++) {
     if (!((Inputs[I].Base >= 0x80000000ULL && Inputs[I].End <= 0x100000000ULL) ||
-          (Inputs[I].Base >= 0x880000000ULL && Inputs[I].End <= 0xa00000000ULL))) { return; }
+          (Inputs[I].Base >= 0x880000000ULL && Inputs[I].End <= HighEnd))) { return; }
     Inputs[I].Base &= ~SHENG_PAGE_MASK;
     Inputs[I].End = (Inputs[I].End + SHENG_PAGE_MASK) & ~SHENG_PAGE_MASK;
     if (!ShengCut (Free, &FreeCount, Inputs[I])) { return; }
