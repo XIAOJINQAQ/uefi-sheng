@@ -213,6 +213,7 @@ ShengPrepareMemoryMap (IN CONST VOID *Fdt)
   BOOLEAN MpssDisabled;
   UINT32 DdrSize;
   UINT64 HighEnd;
+  UINT64 HighStart;
 
   mPreparedCount = 0;
   if (Fdt == NULL || ((UINTN)Fdt & 3) || FdtCheckHeader (Fdt) != 0) { return; }
@@ -229,6 +230,9 @@ ShengPrepareMemoryMap (IN CONST VOID *Fdt)
   DdrSize = Fdt32ToCpu (ReadUnaligned32 (Value));
   if (DdrSize < 8 || DdrSize > 64) { return; }
   HighEnd = 0x880000000ULL + (((UINT64)DdrSize - 2) << 30);
+  // Hardware aborts on the low 1 GiB of the high bank above 8 GiB (FAR 0x88B700000
+  // on a 16 GiB unit), so larger boards start at the second SMEM entry instead.
+  HighStart = DdrSize > 8 ? 0x8c0000000ULL : 0x880000000ULL;
   if (!ShengRanges (Fdt, Memory, Free, &FreeCount) || FreeCount == 0) { return; }
   if (!ShengInitrd (Fdt, &Inputs[0])) { Inputs[0].Base = 0; Inputs[0].End = 0; }
   BOOLEAN HasHighBank = FALSE;
@@ -236,7 +240,7 @@ ShengPrepareMemoryMap (IN CONST VOID *Fdt)
     UINT64 Base = Free[I].Base;
     UINT64 End = Free[I].End;
     if (!((Base >= 0x80000000ULL && End <= 0x100000000ULL) ||
-          (Base >= 0x880000000ULL && End <= HighEnd))) {
+          (Base >= HighStart && End <= HighEnd))) {
       Free[I].End = Free[I].Base;
       continue;
     }
@@ -274,7 +278,7 @@ ShengPrepareMemoryMap (IN CONST VOID *Fdt)
   Inputs[1] = (SHENG_RAM_RANGE){(UINT64)(UINTN)Fdt, (UINT64)(UINTN)Fdt + Total};
   for (UINTN I = 0; I < ARRAY_SIZE (Inputs); I++) {
     if (!((Inputs[I].Base >= 0x80000000ULL && Inputs[I].End <= 0x100000000ULL) ||
-          (Inputs[I].Base >= 0x880000000ULL && Inputs[I].End <= HighEnd))) {
+          (Inputs[I].Base >= HighStart && Inputs[I].End <= HighEnd))) {
       Inputs[I].Base = 0;
       Inputs[I].End = 0;
       continue;
